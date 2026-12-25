@@ -1,6 +1,6 @@
 """自選看盤：0050、台積電、台指期、美股、美元匯率。執行 python app.py 後會自動開啟瀏覽器。"""
 import hashlib, hmac, json, math, os, secrets, socket, ssl, sys, threading, time
-import urllib.parse, urllib.request, webbrowser
+import urllib.error, urllib.parse, urllib.request, webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -45,11 +45,37 @@ def now():
     return datetime.now(TPE)
 
 
-def http_json(url, body=None, timeout=20):
+def http_json(url, body=None, timeout=20, headers=None):
     data = json.dumps(body).encode() if body is not None else None
-    head = dict(UA, **({"Content-Type": "application/json"} if data else {}))
+    head = dict(UA, **({"Content-Type": "application/json"} if data else {}), **(headers or {}))
     with urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=timeout, context=CTX) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+class Paused(Exception):
+    """FinMind 額度用完，暫停一段時間再試。"""
+
+
+FINMIND_TOKEN = os.environ.get("FINMIND_TOKEN", "").strip()
+finmind_until = 0.0
+
+
+def finmind(dataset, sym, start, timeout=60):
+    """所有 FinMind 請求都走這裡。額度用完就整體暫停 30 分鐘，不連續重試，以免被封鎖。"""
+    global finmind_until
+    if time.time() >= finmind_until:
+        url = f"https://api.finmindtrade.com/api/v4/data?dataset={dataset}&data_id={sym}&start_date={start}"
+        try:
+            if FINMIND_TOKEN:
+                return http_json(url, timeout=timeout, headers={"Authorization": f"Bearer {FINMIND_TOKEN}"})["data"]
+            return http_json(url, timeout=timeout)["data"]
+        except urllib.error.HTTPError as e:
+            if e.code not in (401, 402, 403, 429):
+                raise
+            finmind_until = time.time() + 1800
+            print(f"[資料] FinMind 回應 {e.code}，暫停 30 分鐘")
+    at = datetime.fromtimestamp(finmind_until, TPE).strftime("%H:%M")
+    raise Paused(f"資料來源 FinMind 的免費額度暫時用完，台灣時間 {at} 後自動重試")
 
 
 def num(x):
@@ -86,8 +112,7 @@ def yahoo(sym, rng):
 
 def load_tx_history():
     start = (now() - timedelta(days=1120)).strftime("%Y-%m-%d")
-    rows = http_json("https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesDaily"
-                     f"&data_id=TX&start_date={start}", timeout=90)["data"]
+    rows = finmind("TaiwanFuturesDaily", "TX", start, 90)
     best, night = {}, {}
     for r in rows:
         if r["trading_session"] == "after_market":
@@ -102,15 +127,19 @@ def load_tx_history():
             for d, r in best.items()}
 
 
+unchecked = set()                                    # 還沒核對過交易日的台股
+
+
 def fix_tw_days(sym, bars):
     """Yahoo 的台股日線偶爾缺一天，或多出休市日；用 FinMind 的交易日補正。"""
     first = min(bars)
     try:
-        rows = http_json("https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice"
-                         f"&data_id={sym}&start_date={first}", timeout=60)["data"]
+        rows = finmind("TaiwanStockPrice", sym, first)
     except Exception as e:
         print(f"[資料] {sym} 交易日核對失敗，先用 Yahoo 原始資料：{e}")
+        unchecked.add(sym)
         return bars
+    unchecked.discard(sym)
     real = {r["date"]: r for r in rows if r["close"] and r["min"]}
     if len(real) < 0.9 * len(bars):
         return bars
@@ -257,8 +286,7 @@ def poll_tw_cloud(sym):
 def poll_tx_cloud():
     """雲端版：期交所不接受雲端主機連線，改用 FinMind 的每日行情，只有收盤資料。"""
     start = (now() - timedelta(days=20)).strftime("%Y-%m-%d")
-    rows = [r for r in http_json("https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesDaily"
-                                 f"&data_id=TX&start_date={start}", timeout=60)["data"]
+    rows = [r for r in finmind("TaiwanFuturesDaily", "TX", start)
             if "/" not in r["contract_date"] and r["close"] and r["min"]]
     days = [r for r in rows if r["trading_session"] == "position"]
     if not days:
@@ -392,6 +420,9 @@ def loop(label, fn, syms, slow=60, fast=5):
             # 接近開盤時間時加快，避免錯過開盤
             if now().strftime("%H%M") in ("0844", "0859", "1459", "2129", "2229"):
                 wait = min(wait, 10)
+        except Paused as e:
+            errors[label] = str(e)
+            wait = max(finmind_until - time.time(), 0) + 5
         except Exception as e:
             fails += 1
             errors[label] = f"{type(e).__name__}: {e}"
@@ -412,7 +443,10 @@ def history_loop(sym):
             errors.pop(f"{SYMBOLS[sym]['name']}歷史資料", None)
             if sym in quotes:
                 evaluate(sym)
-            wait = 6 * 3600
+            wait = 3600 if sym in unchecked else 6 * 3600
+        except Paused as e:
+            errors[f"{SYMBOLS[sym]['name']}歷史資料"] = str(e)
+            wait = max(finmind_until - time.time(), 0) + 5
         except Exception as e:
             errors[f"{SYMBOLS[sym]['name']}歷史資料"] = f"{type(e).__name__}: {e}"
             wait = 120
@@ -655,7 +689,7 @@ def main():
         start_later(i * 0.7, history_loop, s)
     taiwan = (("元大台灣50報價", lambda: poll_tw_cloud("0050"), ("0050",), 60, 10),
               ("台積電報價", lambda: poll_tw_cloud("2330"), ("2330",), 60, 10),
-              ("台指期資料", poll_tx_cloud, ("TX",), 900)) if PUBLIC else (
+              ("台指期資料", poll_tx_cloud, ("TX",), 1800)) if PUBLIC else (
               ("證交所", poll_twse, ("0050", "2330")), ("期交所", poll_tx, ("TX",), 60, 3))
     for a in taiwan:
         threading.Thread(target=loop, args=a, daemon=True).start()
