@@ -1,4 +1,4 @@
-"""自選看盤：0050、台積電、輝達、台指期、美元匯率。執行 python app.py 後會自動開啟瀏覽器。"""
+"""自選看盤：0050、台積電、台指期、美股、美元匯率。執行 python app.py 後會自動開啟瀏覽器。"""
 import hashlib, hmac, json, math, os, secrets, socket, ssl, sys, threading, time
 import urllib.parse, urllib.request, webbrowser
 from datetime import datetime, timedelta, timezone
@@ -18,10 +18,16 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 SYMBOLS = {
     "0050": {"name": "元大台灣50", "yahoo": "0050.TW", "dp": 2, "cost": 0.00385},
     "2330": {"name": "台積電", "yahoo": "2330.TW", "dp": 0, "cost": 0.00585},
-    "NVDA": {"name": "輝達", "yahoo": "NVDA", "dp": 2, "cost": 0.002},
     "TX": {"name": "台指期近月", "yahoo": None, "dp": 0, "cost": 0.0002},
-    "USDTWD": {"name": "美元／台幣", "yahoo": "TWD=X", "dp": 3, "cost": 0.003, "fx": True},
-    "USDJPY": {"name": "美元／日圓", "yahoo": "JPY=X", "dp": 2, "cost": 0.003, "fx": True},
+    "NVDA": {"name": "輝達", "yahoo": "NVDA", "dp": 2, "cost": 0.002, "every": 5},
+    "SMCI": {"name": "美超微", "yahoo": "SMCI", "dp": 2, "cost": 0.002, "every": 15},
+    "TSLA": {"name": "特斯拉", "yahoo": "TSLA", "dp": 2, "cost": 0.002, "every": 15},
+    "AMZN": {"name": "亞馬遜", "yahoo": "AMZN", "dp": 2, "cost": 0.002, "every": 15},
+    "AAPL": {"name": "蘋果", "yahoo": "AAPL", "dp": 2, "cost": 0.002, "every": 15},
+    "GOOGL": {"name": "Google", "yahoo": "GOOGL", "dp": 2, "cost": 0.002, "every": 15},
+    "META": {"name": "Meta（臉書）", "yahoo": "META", "dp": 2, "cost": 0.002, "every": 15},
+    "USDTWD": {"name": "美元／台幣", "yahoo": "TWD=X", "dp": 3, "cost": 0.003, "fx": True, "every": 10},
+    "USDJPY": {"name": "美元／日圓", "yahoo": "JPY=X", "dp": 2, "cost": 0.003, "fx": True, "every": 10},
 }
 
 # 仍完整驗證憑證；只關掉 Python 3.13 新增的額外格式檢查，台灣部分官方網站憑證過不了那一項
@@ -393,6 +399,12 @@ def loop(label, fn, syms, slow=60, fast=5):
         time.sleep(wait)
 
 
+def start_later(sec, fn, *args):
+    t = threading.Timer(sec, fn, args)
+    t.daemon = True
+    t.start()
+
+
 def history_loop(sym):
     while True:
         try:
@@ -639,17 +651,16 @@ def main():
     if PHONE and not settings["key"]:
         settings["key"] = secrets.token_urlsafe(12)
         save()
-    for s in SYMBOLS:
-        threading.Thread(target=history_loop, args=(s,), daemon=True).start()
+    for i, s in enumerate(SYMBOLS):                  # 錯開啟動，避免同時對同一來源送出大量請求
+        start_later(i * 0.7, history_loop, s)
     taiwan = (("元大台灣50報價", lambda: poll_tw_cloud("0050"), ("0050",), 60, 10),
               ("台積電報價", lambda: poll_tw_cloud("2330"), ("2330",), 60, 10),
               ("台指期資料", poll_tx_cloud, ("TX",), 900)) if PUBLIC else (
               ("證交所", poll_twse, ("0050", "2330")), ("期交所", poll_tx, ("TX",), 60, 3))
-    for a in (*taiwan,
-              ("輝達報價", lambda: poll_yahoo("NVDA"), ("NVDA",), 60, 5),
-              ("美元／台幣報價", lambda: poll_yahoo("USDTWD"), ("USDTWD",), 60, 10),
-              ("美元／日圓報價", lambda: poll_yahoo("USDJPY"), ("USDJPY",), 60, 10)):
+    for a in taiwan:
         threading.Thread(target=loop, args=a, daemon=True).start()
+    for i, (s, cfg) in enumerate((k, v) for k, v in SYMBOLS.items() if "every" in v):
+        start_later(i * 0.7, loop, cfg["name"] + "報價", lambda s=s: poll_yahoo(s), (s,), 60, cfg["every"])
     print(f"看盤程式執行中：{url}\n關閉這個視窗就會停止報價與提醒。")
     if PHONE:
         print("手機模式已開啟。用 iPhone 相機掃描電腦畫面右側的 QR code。")

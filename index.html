@@ -8,7 +8,7 @@
 .num{font-variant-numeric:tabular-nums}
 main{max-width:1320px;margin:auto;padding:16px 20px 40px}
 #warn{margin:0 0 12px;padding:8px 12px;border:1px solid var(--up);border-radius:6px;display:none;overflow-wrap:anywhere}
-#tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .q{all:unset;box-sizing:border-box;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:0}
 .q[aria-pressed=true]{outline:2px solid var(--sel);outline-offset:-1px}.q:focus-visible{outline:3px solid var(--m60)}
 .q .top{display:flex;justify-content:space-between;gap:8px;font-size:14px}.q .top span:last-child{color:var(--mute);white-space:nowrap}
@@ -46,7 +46,7 @@ button.b{font:inherit;color:var(--ink);background:none;border:1px solid var(--mu
 <section id="phone"><h2>在手機上看</h2><div id="ph"></div></section>
 <section><h2>推播到手機（選用）</h2><form id="nf"><label for="nt">ntfy 主題代號</label><input id="nt" autocomplete="off"><button class="b" type="button" id="gen">產生代號</button><button class="b">儲存</button><p id="nmsg" class="mute" role="status">手機安裝 ntfy App，訂閱同一個代號即可收到。知道代號的人都看得到提醒，請用隨機產生的。</p></form></section>
 </div></div>
-<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo Finance、FinMind。下單前請以券商報價為準。<br>版本 7（雲端版改用可連線的台股資料）</p>
+<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo Finance、FinMind。下單前請以券商報價為準。<br>版本 8（新增六檔美股）</p>
 </main><script src="/qrcode.js"></script><script>
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const MINBARS=15,MA=[5,10,20,60],show={5:true,10:true,20:true,60:true};let S=null,B=null,cur='0050',days=120,off=0,hover=null,lastId=null,ctxA=null,barsAt=0;
@@ -55,7 +55,7 @@ const pc=v=>(v>0?'+':'')+(v*100).toFixed(1)+'%',cl=v=>v>0?'up':v<0?'down':'';
 const it=()=>S.items.find(x=>x.sym===cur);
 function stateText(x){if(x.state==null)return'計算中';const d=x.signal?'　'+x.signal.date.slice(5)+' 起':'';
  if(x.state===1)return`<b class="up">偏多</b>${d}`;if(x.state===-1)return`<b class="down">偏空</b>${d}`;return'尚無訊號'}
-function tabs(){for(const x of S.items){let b=$('t'+x.sym);if(!b){b=document.createElement('button');b.id='t'+x.sym;b.className='q num';b.onclick=()=>{cur=x.sym;B=null;hover=null;off=0;fillForm();render();draw();loadBars()};$('tabs').append(b)}
+function tabs(){for(const x of S.items){let b=$('t'+x.sym);if(!b){b=document.createElement('button');b.id='t'+x.sym;b.className='q num';b.onclick=()=>{cur=x.sym;B=null;hover=null;off=0;fillForm();render();draw();loadBars();if(innerWidth<=960)$('title').closest('section').scrollIntoView({behavior:'smooth',block:'start'})};$('tabs').append(b)}
  const q=x.quote;b.setAttribute('aria-pressed',x.sym===cur);b.classList.toggle('stale',!!q&&x.age>(q.opened?45:400));
  if(!q){b.innerHTML=`<div class="top"><span>${x.name}</span></div><div class="p">–</div><div class="s">等待報價</div>`;continue}
  const ch=q.prev?q.price-q.prev:0;
@@ -75,7 +75,7 @@ function render(){if(!S)return;tabs();const x=it(),q=x.quote,e=Object.entries(S.
  $('log').innerHTML=S.log.slice().reverse().map(l=>`<li><b class="${l.kind==='buy'?'up':l.kind==='sell'?'down':''}" ${l.kind==='duck'?'style="color:var(--duck)"':''}>${esc(l.title)}</b><br><span class="mute">${l.time}　${esc(l.body)}</span></li>`).join('')||'<li class="mute">還沒有提醒</li>'}
 function bt(){const b=B&&B.backtest;if(!b){$('bt').innerHTML='<p class="mute">計算中</p>';return}
  $('bt').innerHTML=`<table class="num"><tr><th class="mute">${b.from} 至 ${b.to}</th><th>照訊號買賣</th><th>買了不動</th></tr><tr><td>總報酬</td><td class="${cl(b.total)}">${pc(b.total)}</td><td class="${cl(b.hold)}">${pc(b.hold)}</td></tr><tr><td>途中最大跌幅</td><td>${(-b.mdd*100).toFixed(1)}%</td><td>${(-b.hold_mdd*100).toFixed(1)}%</td></tr><tr><td>完成交易</td><td>${b.trades} 次，賺 ${b.wins} 次</td><td>–</td></tr></table><p class="mute">假設訊號隔天開盤成交、只做多不放空，每次來回成本 ${(B.cost*100).toFixed(3)}%。${cur==='TX'?'以契約全額計算，未計槓桿；換月價差會影響結果。':it().fx?'買進指持有美元；成本以銀行買賣價差約 0.3% 估算，未計利息。':''}過去結果不代表未來。</p>`}
-const UNIT={'0050':'張','2330':'張',NVDA:'萬股',TX:'口'},vol=v=>f(cur==='NVDA'?v/1e4:v,0)+' '+UNIT[cur];
+const UNIT={'0050':'張','2330':'張',TX:'口'},vol=v=>f(UNIT[cur]?v:v/1e4,0)+' '+(UNIT[cur]||'萬股');
 function draw(){const c=$('c'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);g.clearRect(0,0,w,h);
  $('legend').innerHTML='';if(!B||!B.bars)return;const cs=getComputedStyle(document.documentElement),C=k=>cs.getPropertyValue('--'+k).trim(),x=it();
  const N=B.bars.length,cnt=Math.min(N,Math.max(MINBARS,Math.round(days))),n=N-Math.min(Math.round(off),N-cnt),s=n-cnt,v=B.bars.slice(s,n),R=62,W=w-R,bot=24,gap=24,sub=Math.round((h-bot-gap*3-12)*.17),T=12,H=h-bot-12-(sub+gap)*(x.fx?2:3);
