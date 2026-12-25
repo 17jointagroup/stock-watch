@@ -19,15 +19,15 @@ SYMBOLS = {
     "0050": {"name": "元大台灣50", "yahoo": "0050.TW", "dp": 2, "cost": 0.00385},
     "2330": {"name": "台積電", "yahoo": "2330.TW", "dp": 0, "cost": 0.00585},
     "TX": {"name": "台指期近月", "yahoo": None, "dp": 0, "cost": 0.0002},
-    "NVDA": {"name": "輝達", "yahoo": "NVDA", "dp": 2, "cost": 0.002, "every": 5},
-    "SMCI": {"name": "美超微", "yahoo": "SMCI", "dp": 2, "cost": 0.002, "every": 15},
-    "TSLA": {"name": "特斯拉", "yahoo": "TSLA", "dp": 2, "cost": 0.002, "every": 15},
-    "AMZN": {"name": "亞馬遜", "yahoo": "AMZN", "dp": 2, "cost": 0.002, "every": 15},
-    "AAPL": {"name": "蘋果", "yahoo": "AAPL", "dp": 2, "cost": 0.002, "every": 15},
-    "GOOGL": {"name": "Google", "yahoo": "GOOGL", "dp": 2, "cost": 0.002, "every": 15},
-    "META": {"name": "Meta（臉書）", "yahoo": "META", "dp": 2, "cost": 0.002, "every": 15},
-    "USDTWD": {"name": "美元／台幣", "yahoo": "TWD=X", "dp": 3, "cost": 0.003, "fx": True, "every": 10},
-    "USDJPY": {"name": "美元／日圓", "yahoo": "JPY=X", "dp": 2, "cost": 0.003, "fx": True, "every": 10},
+    "NVDA": {"name": "輝達", "yahoo": "NVDA", "dp": 2, "cost": 0.002, "every": 10},
+    "SMCI": {"name": "美超微", "yahoo": "SMCI", "dp": 2, "cost": 0.002, "every": 20},
+    "TSLA": {"name": "特斯拉", "yahoo": "TSLA", "dp": 2, "cost": 0.002, "every": 20},
+    "AMZN": {"name": "亞馬遜", "yahoo": "AMZN", "dp": 2, "cost": 0.002, "every": 20},
+    "AAPL": {"name": "蘋果", "yahoo": "AAPL", "dp": 2, "cost": 0.002, "every": 20},
+    "GOOGL": {"name": "Google", "yahoo": "GOOGL", "dp": 2, "cost": 0.002, "every": 20},
+    "META": {"name": "Meta（臉書）", "yahoo": "META", "dp": 2, "cost": 0.002, "every": 20},
+    "USDTWD": {"name": "美元／台幣", "yahoo": "TWD=X", "dp": 3, "cost": 0.003, "fx": True, "every": 20},
+    "USDJPY": {"name": "美元／日圓", "yahoo": "JPY=X", "dp": 2, "cost": 0.003, "fx": True, "every": 20},
 }
 
 # 仍完整驗證憑證；只關掉 Python 3.13 新增的額外格式檢查，台灣部分官方網站憑證過不了那一項
@@ -218,8 +218,16 @@ def tx_quote(market):
     return r, t
 
 
+tx_seen = {}
+
+
 def poll_tx():
-    day, night = tx_quote("0"), tx_quote("1")
+    n = now()
+    busy = "0" if "0830" <= n.strftime("%H%M") < "1455" else "1"
+    for m in ("0", "1"):                             # 沒在交易的時段每分鐘問一次就好，減少請求
+        if m == busy or time.time() - tx_seen.get(m, (0, None))[0] > 60:
+            tx_seen[m] = (time.time(), tx_quote(m))
+    day, night = tx_seen["0"][1], tx_seen["1"][1]
     if not day and not night:
         raise ValueError("期交所未回傳報價")
     is_night = bool(night and (not day or night[1] > day[1]))
@@ -460,6 +468,25 @@ def save():
         os.replace(tmp, SAVE)
 
 
+# 正在看的那一檔優先更新（秒）。證交所網站本身 5 秒才更新，不加快；Yahoo 台指期要讀整個網頁，最快 10 秒
+QUICK = dict({s: 2 for s, c in SYMBOLS.items() if "every" in c},
+             **({"TX": 10, "0050": 3, "2330": 3} if PUBLIC else {"TX": 2}))
+OPENING = {"0844", "0845", "0859", "0900", "1459", "1500", "2129", "2130", "2229", "2230"}
+viewing = {}                                         # {標的: 最後一次有人在看的時間}
+calm_until = {}                                      # 出錯後先恢復一般速度的期限
+
+
+def interval(label, syms, slow, fast):
+    if not any(quotes.get(s, {}).get("opened") for s in syms):
+        return min(slow, 10) if now().strftime("%H%M") in OPENING else slow
+    t = time.time()
+    if t >= calm_until.get(label, 0):
+        for s in syms:
+            if s in QUICK and t - viewing.get(s, 0) < 12:
+                fast = min(fast, QUICK[s])
+    return fast
+
+
 def loop(label, fn, syms, slow=60, fast=5):
     fails = 0
     while True:
@@ -467,16 +494,17 @@ def loop(label, fn, syms, slow=60, fast=5):
             fn()
             errors.pop(label, None)
             fails = 0
-            wait = fast if any(quotes.get(s, {}).get("opened") for s in syms) else slow
-            # 接近開盤時間時加快，避免錯過開盤
-            if now().strftime("%H%M") in ("0844", "0859", "1459", "2129", "2229"):
-                wait = min(wait, 10)
+            t = time.time()
+            while time.time() - t < interval(label, syms, slow, fast):
+                time.sleep(0.4)
+            continue
         except Paused as e:
             errors[label] = str(e)
             wait = max(finmind_until - time.time(), 0) + 5
         except Exception as e:
             fails += 1
             errors[label] = f"{type(e).__name__}: {e}"
+            calm_until[label] = time.time() + 900
             wait = min(10 * 2 ** min(fails, 5), 300)
         time.sleep(wait)
 
@@ -560,14 +588,21 @@ def state_json():
                 "ntfy": settings["ntfy"], "errors": dict(errors), "need_tx": need_tx()}
 
 
+def short(v):
+    """數字留 6 位有效數字以上即可，減少傳輸量。"""
+    if isinstance(v, float):
+        return round(v, 2 if abs(v) >= 1000 else 4)
+    return [short(x) for x in v] if isinstance(v, (list, tuple)) else v
+
+
 def bars_json(sym):
     with lock:
         r = results.get(sym)
         if not r:
             return {}
         a = r["a"]
-        lines = {k: a[k] for k in ("ma5", "ma10", "ma20", "ma60", "vma5", "k", "d", "dif", "dea", "hist")}
-        return {"bars": r["bars"], **lines, "signals": a["signals"], "duck": a["duck"]["events"],
+        lines = {k: short(a[k]) for k in ("ma5", "ma10", "ma20", "ma60", "vma5", "k", "d", "dif", "dea", "hist")}
+        return {"bars": short(r["bars"]), **lines, "signals": a["signals"], "duck": a["duck"]["events"],
                 "backtest": r["bt"], "cost": SYMBOLS[sym]["cost"]}
 
 
@@ -608,6 +643,9 @@ class Web(BaseHTTPRequestHandler):
 
     def reply(self, code, body, kind="application/json"):
         self.send_response(code)
+        if len(body) > 1000 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = gzip.compress(body, 4)            # 省手機流量
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -624,7 +662,7 @@ class Web(BaseHTTPRequestHandler):
     def ok_host(self):                               # 本機直接放行；其他裝置必須帶正確金鑰
         self.new_key = False
         path, _, query = self.path.partition("?")
-        self.path = path
+        self.path, self.query = path, query
         if PUBLIC:
             if path == "/healthz" or self.logged_in():
                 return True
@@ -691,6 +729,8 @@ class Web(BaseHTTPRequestHandler):
             return self.reply(200, json.dumps({"on": PHONE, "local": self.is_local() and not PUBLIC,
                                                "links": links}).encode())
         if p == "/api/state":
+            if self.query[2:] in SYMBOLS:
+                viewing[self.query[2:]] = time.time()
             return self.reply(200, json.dumps(state_json()).encode())
         if p.startswith("/api/bars/") and p[10:] in SYMBOLS:
             return self.reply(200, json.dumps(bars_json(p[10:])).encode())

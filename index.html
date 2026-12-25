@@ -46,10 +46,10 @@ button.b{font:inherit;color:var(--ink);background:none;border:1px solid var(--mu
 <section id="phone"><h2>在手機上看</h2><div id="ph"></div></section>
 <section><h2>推播到手機（選用）</h2><form id="nf"><label for="nt">ntfy 主題代號</label><input id="nt" autocomplete="off"><button class="b" type="button" id="gen">產生代號</button><button class="b">儲存</button><p id="nmsg" class="mute" role="status">手機安裝 ntfy App，訂閱同一個代號即可收到。知道代號的人都看得到提醒，請用隨機產生的。</p></form></section>
 </div></div>
-<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo、FinMind。下單前請以券商報價為準。<br>版本 11（台指期線圖改由手機補資料）</p>
+<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo、FinMind。下單前請以券商報價為準。<br>版本 12（正在看的標的優先更新）</p>
 </main><script src="/qrcode.js"></script><script>
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const MINBARS=15,MA=[5,10,20,60],show={5:true,10:true,20:true,60:true};let S=null,B=null,cur='0050',days=120,off=0,hover=null,lastId=null,ctxA=null,barsAt=0;
+const MINBARS=15,MA=[5,10,20,60],show={5:true,10:true,20:true,60:true};let S=null,B=null,cur='0050',days=120,off=0,hover=null,lastId=null,ctxA=null,barsAt=0,barsPrice=null;
 const f=(v,dp)=>v==null?'–':v.toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp});
 const pc=v=>(v>0?'+':'')+(v*100).toFixed(1)+'%',cl=v=>v>0?'up':v<0?'down':'';
 const it=()=>S.items.find(x=>x.sym===cur);
@@ -111,10 +111,10 @@ function duckBox(){const x=it(),d=x.duck;if(!d){$('duck').innerHTML='<p class="m
 function fillForm(){if(!S)return;const x=it();$('ab').value=x.above??'';$('be').value=x.below??'';$('pmsg').textContent=''}
 async function loadBars(){const s=cur;try{const j=await(await fetch('/api/bars/'+s)).json();if(s!==cur)return;B=j.bars?j:null;barsAt=Date.now();bt();draw()}catch{}}
 function beep(){if(!ctxA)return;[0,.22,.44].forEach((t,i)=>{const o=ctxA.createOscillator(),g=ctxA.createGain();o.frequency.value=[660,880,1100][i];g.gain.setValueAtTime(.25,ctxA.currentTime+t);g.gain.exponentialRampToValueAtTime(.001,ctxA.currentTime+t+.2);o.connect(g).connect(ctxA.destination);o.start(ctxA.currentTime+t);o.stop(ctxA.currentTime+t+.2)})}
-async function tick(){try{const r=await fetch('/api/state');if(r.status===401)return location.reload();S=await r.json()}catch{$('warn').style.display='block';$('warn').textContent='看盤程式已停止，報價不會更新。電腦版請重新執行 start.bat；雲端版請稍等一分鐘再重新整理。';document.querySelectorAll('.q').forEach(b=>b.classList.add('stale'));return}
+async function tick(){try{const r=await fetch('/api/state?v='+cur);if(r.status===401)return location.reload();S=await r.json()}catch{$('warn').style.display='block';$('warn').textContent='看盤程式已停止，報價不會更新。電腦版請重新執行 start.bat；雲端版請稍等一分鐘再重新整理。';document.querySelectorAll('.q').forEach(b=>b.classList.add('stale'));return}
  const mx=S.log.length?S.log[S.log.length-1].id:0;if(lastId===null){fillForm();$('nt').value=S.ntfy}
  else{const nw=S.log.filter(l=>l.id>lastId);if(nw.length){beep();if('Notification'in window&&Notification.permission==='granted')nw.forEach(l=>new Notification(l.title,{body:l.body}))}}
- lastId=mx;render();if(S.need_tx)fillTx();if(!B||Date.now()-barsAt>10000)loadBars()}
+ lastId=mx;render();if(S.need_tx)fillTx();const pq=it().quote,age=Date.now()-barsAt;if(!B||age>60000||(age>20000&&pq&&pq.price!==barsPrice)){barsPrice=pq&&pq.price;loadBars()}else if(pq&&pq.opened&&it().forming&&B.bars){const z=B.bars[B.bars.length-1];if(z[4]!==pq.price){z[4]=pq.price;z[2]=Math.max(z[2],pq.price);z[3]=Math.min(z[3],pq.price);draw()}}}
 // 雲端主機的 FinMind 額度與他人共用，常用完；改由自己的瀏覽器抓台指期日線再交給伺服器計算
 let txBusy=false,txNext=0;
 async function fillTx(){if(txBusy||Date.now()<txNext)return;txBusy=true;txNext=Date.now()+6e5;const day=S.need_tx;
@@ -170,5 +170,5 @@ cv.addEventListener('touchend',e=>{clearTimeout(hold);const m=G&&G.m,x=G&&G.x;
 cv.addEventListener('touchcancel',()=>{clearTimeout(hold);G=null});
 addEventListener('resize',draw);
 // 用 Worker 計時，分頁在背景時也不會被瀏覽器放慢
-new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),'+(['127.0.0.1','localhost'].includes(location.hostname)?1000:3000)+')']))).onmessage=tick;tick();
+new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),'+(['127.0.0.1','localhost'].includes(location.hostname)?1000:2000)+')']))).onmessage=tick;tick();
 </script></body></html>
