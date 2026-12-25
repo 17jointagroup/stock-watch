@@ -496,7 +496,8 @@ def history_loop(sym):
                 evaluate(sym)
             wait = 3600 if sym in unchecked else 6 * 3600
         except Paused as e:
-            errors[f"{SYMBOLS[sym]['name']}歷史資料"] = str(e)
+            if not history[sym]:                     # 已由瀏覽器補上時就不必再顯示錯誤
+                errors[f"{SYMBOLS[sym]['name']}歷史資料"] = str(e)
             wait = max(finmind_until - time.time(), 0) + 5
         except Exception as e:
             errors[f"{SYMBOLS[sym]['name']}歷史資料"] = f"{type(e).__name__}: {e}"
@@ -505,6 +506,40 @@ def history_loop(sym):
 
 
 # ---------- 網頁 ----------
+def need_tx():
+    """雲端版缺台指期日線時，告訴瀏覽器要補哪一天（"any" = 全部都缺）。"""
+    if not PUBLIC:
+        return None
+    if not history["TX"]:
+        return "any"
+    q = quotes.get("TX")
+    if q and not (q["forming"] and q["session"].startswith("日盤")):
+        if q["day"] not in history["TX"] and q["day"] not in live["TX"]:
+            return q["day"]
+    return None
+
+
+def accept_tx(rows):
+    """接收使用者自己的瀏覽器抓來的台指期日線，逐筆檢查後才採用。"""
+    if not isinstance(rows, list) or not 80 <= len(rows) <= 1200:
+        raise ValueError("筆數不正確")
+    bars = {}
+    for r in rows:
+        d, v = r[0], [float(x) for x in r[1:6]]
+        datetime.strptime(d, "%Y-%m-%d")
+        o, h, l, c, vol = v
+        if not all(math.isfinite(x) for x in v) or not (0 < l <= min(o, c) <= max(o, c) <= h < 1e6) or vol < 0:
+            raise ValueError("資料內容不正確")
+        bars[d] = [d, o, h, l, c, vol]
+    with lock:
+        if history["TX"] and max(bars) <= max(history["TX"]):
+            return
+        history["TX"] = bars
+        errors.pop("台指期近月歷史資料", None)
+        if "TX" in quotes:
+            evaluate("TX")
+
+
 def state_json():
     with lock:
         out = []
@@ -522,7 +557,7 @@ def state_json():
                             closed=r["closed"], forming=r["forming"], signal=a["signals"][-1] if a["signals"] else None)
             out.append(item)
         return {"now": now().strftime("%H:%M:%S"), "items": out, "rules": engine.RULES, "log": settings["log"][-50:],
-                "ntfy": settings["ntfy"], "errors": dict(errors)}
+                "ntfy": settings["ntfy"], "errors": dict(errors), "need_tx": need_tx()}
 
 
 def bars_json(sym):
@@ -666,10 +701,12 @@ class Web(BaseHTTPRequestHandler):
             return self.login()
         if not self.ok_host():
             return
-        if self.path != "/api/settings" or self.headers.get("Content-Type") != "application/json":
+        if self.path not in ("/api/settings", "/api/tx-history") or self.headers.get("Content-Type") != "application/json":
             return self.reply(404, b"{}")
         try:
-            update_settings(json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 10000))))
+            big = self.path == "/api/tx-history" and PUBLIC
+            body = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 200000 if big else 10000)))
+            accept_tx(body) if big else update_settings(body)
             self.reply(200, json.dumps(state_json()).encode())
         except Exception as e:
             self.reply(400, json.dumps({"error": str(e)}).encode())

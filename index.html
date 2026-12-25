@@ -46,7 +46,7 @@ button.b{font:inherit;color:var(--ink);background:none;border:1px solid var(--mu
 <section id="phone"><h2>在手機上看</h2><div id="ph"></div></section>
 <section><h2>推播到手機（選用）</h2><form id="nf"><label for="nt">ntfy 主題代號</label><input id="nt" autocomplete="off"><button class="b" type="button" id="gen">產生代號</button><button class="b">儲存</button><p id="nmsg" class="mute" role="status">手機安裝 ntfy App，訂閱同一個代號即可收到。知道代號的人都看得到提醒，請用隨機產生的。</p></form></section>
 </div></div>
-<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo、FinMind。下單前請以券商報價為準。<br>版本 10（雲端版台指期改用 Yahoo 奇摩）</p>
+<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo、FinMind。下單前請以券商報價為準。<br>版本 11（台指期線圖改由手機補資料）</p>
 </main><script src="/qrcode.js"></script><script>
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const MINBARS=15,MA=[5,10,20,60],show={5:true,10:true,20:true,60:true};let S=null,B=null,cur='0050',days=120,off=0,hover=null,lastId=null,ctxA=null,barsAt=0;
@@ -114,7 +114,20 @@ function beep(){if(!ctxA)return;[0,.22,.44].forEach((t,i)=>{const o=ctxA.createO
 async function tick(){try{const r=await fetch('/api/state');if(r.status===401)return location.reload();S=await r.json()}catch{$('warn').style.display='block';$('warn').textContent='看盤程式已停止，報價不會更新。電腦版請重新執行 start.bat；雲端版請稍等一分鐘再重新整理。';document.querySelectorAll('.q').forEach(b=>b.classList.add('stale'));return}
  const mx=S.log.length?S.log[S.log.length-1].id:0;if(lastId===null){fillForm();$('nt').value=S.ntfy}
  else{const nw=S.log.filter(l=>l.id>lastId);if(nw.length){beep();if('Notification'in window&&Notification.permission==='granted')nw.forEach(l=>new Notification(l.title,{body:l.body}))}}
- lastId=mx;render();if(!B||Date.now()-barsAt>10000)loadBars()}
+ lastId=mx;render();if(S.need_tx)fillTx();if(!B||Date.now()-barsAt>10000)loadBars()}
+// 雲端主機的 FinMind 額度與他人共用，常用完；改由自己的瀏覽器抓台指期日線再交給伺服器計算
+let txBusy=false,txNext=0;
+async function fillTx(){if(txBusy||Date.now()<txNext)return;txBusy=true;txNext=Date.now()+6e5;const day=S.need_tx;
+ const send=async b=>{const r=await fetch('/api/tx-history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});if(!r.ok)throw Error((await r.json()).error);B=null;await tick()};
+ let old=null;try{old=JSON.parse(localStorage.getItem('tx1'))}catch{}
+ const last=old&&old.length?old[old.length-1][0]:'';
+ try{if(old&&(day==='any'||last>=day)){await send(old);const q=S.items.find(x=>x.sym==='TX').quote;if(!q||last>=q.day||Date.now()-Date.parse(last)<864e5)return}
+  const st=new Date(Date.now()-1120*864e5).toISOString().slice(0,10),r=await fetch('https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesDaily&data_id=TX&start_date='+st,{credentials:'omit',referrerPolicy:'no-referrer'});
+  if(!r.ok)throw Error('FinMind '+r.status);const best={},night={};
+  for(const x of(await r.json()).data){if(x.trading_session==='after_market')night[x.date+x.contract_date]=x.volume;else if(x.trading_session==='position'&&!x.contract_date.includes('/')&&x.close&&x.min&&(!best[x.date]||x.volume>best[x.date].volume))best[x.date]=x}
+  const b=Object.keys(best).sort().map(d=>{const x=best[d];return[d,x.open,x.max,x.min,x.close,x.volume+(night[d+x.contract_date]||0)]});
+  try{localStorage.setItem('tx1',JSON.stringify(b))}catch{}
+  await send(b)}catch(e){console.log('台指期歷史資料補抓失敗',e)}finally{txBusy=false}}
 async function post(o){const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}),j=await r.json();if(!r.ok)throw Error(j.error);return j}
 $('pf').onsubmit=async e=>{e.preventDefault();const n=i=>$(i).value.replace(/,/g,'').trim(),a=n('ab'),b=n('be');if([a,b].some(v=>v&&!(+v>0))){$('pmsg').textContent='請輸入數字';return}
  const q=it().quote;if(q&&((a&&+a<=q.price)||(b&&+b>=q.price))){$('pmsg').textContent='「漲到」要高於現價，「跌到」要低於現價';return}
