@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: stock-watch
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: python --version
+    startCommand: python -u app.py --public
+    healthCheckPath: /healthz
+    envVars:
+      - key: ACCESS_CODE
+        sync: false

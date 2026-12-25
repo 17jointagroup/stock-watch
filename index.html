@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="看盤"><title>看盤</title>
+<style>
+:root{--bg:#f3f1ec;--panel:#fffdf9;--ink:#1f2328;--mute:#666a70;--line:#dcd8cf;--up:#c8281e;--down:#0b7a4b;--m5:#8a3fa0;--m10:#00788a;--m20:#b26a00;--m60:#3b5fa8;--duck:#9a5b00;--sel:#1f2328}
+@media(prefers-color-scheme:dark){:root{--bg:#15171a;--panel:#1d2024;--ink:#e9e7e2;--mute:#9a9da3;--line:#33373d;--up:#ff6b5e;--down:#3ecb8b;--m5:#d49be8;--m10:#4cc4d6;--m20:#e5a445;--m60:#86a8ee;--duck:#f2c14e;--sel:#e9e7e2}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif}
+.num{font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:16px 20px 40px}
+#warn{margin:0 0 12px;padding:8px 12px;border:1px solid var(--up);border-radius:6px;display:none;overflow-wrap:anywhere}
+#tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.q{all:unset;box-sizing:border-box;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:0}
+.q[aria-pressed=true]{outline:2px solid var(--sel);outline-offset:-1px}.q:focus-visible{outline:3px solid var(--m60)}
+.q .top{display:flex;justify-content:space-between;gap:8px;font-size:14px}.q .top span:last-child{color:var(--mute);white-space:nowrap}
+.q .p{font-size:30px;font-weight:650;line-height:1.25}.q .s{margin-top:6px;font-size:14px;color:var(--mute)}
+.up{color:var(--up)}.down{color:var(--down)}.stale .p{opacity:.45}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:16px;margin-top:16px;align-items:start}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 8px}p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
+#verdict{font-size:21px;font-weight:650;margin:0}
+ul{list-style:none;margin:10px 0 0;padding:0}li{padding:7px 0;border-top:1px solid var(--line)}
+#rules li{display:flex;justify-content:space-between;gap:10px}
+#cwrap{position:relative;height:720px;margin-top:8px}#mas{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}#mas button{margin:0;padding:2px 9px;font-size:13.5px}#mas [aria-pressed=false]{opacity:.45;text-decoration:line-through}#c{touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.touch{display:none}@media(pointer:coarse){.touch{display:block}}canvas{width:100%;height:100%;display:block}
+#legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13.5px;min-height:21px}
+table{border-collapse:collapse;width:100%}td,th{text-align:right;padding:6px 0;border-top:1px solid var(--line);font-weight:400}td:first-child,th:first-child{text-align:left}
+label{display:block;margin:8px 0 3px;font-size:14px}input{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button.b{font:inherit;color:var(--ink);background:none;border:1px solid var(--mute);border-radius:6px;padding:6px 12px;cursor:pointer;margin:10px 6px 0 0}
+#log{max-height:300px;overflow:auto}#rng button{margin:0 4px 0 0;padding:3px 10px;font-size:13.5px}#rng [aria-pressed=true]{background:var(--sel);color:var(--panel)}
+.head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+@media(max-width:960px){.grid{grid-template-columns:minmax(0,1fr)}#tabs{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){main{padding:12px}.q{padding:10px}.q .p{font-size:23px}.q .top{flex-direction:column;gap:0}#cwrap{height:600px}}
+#ph canvas,#ph svg{display:block;width:200px;height:200px;background:#fff;border-radius:6px;margin:8px 0}#ph code{overflow-wrap:anywhere;font-size:13px}@media(max-width:960px){input{font-size:16px}}
+</style></head><body><main>
+<div id="warn" role="status"></div><div id="tabs"></div>
+<div class="grid"><div>
+<section><div class="head"><h2 id="title" style="margin:0"></h2><div id="rng"></div></div>
+<div id="legend" class="num"></div><div id="mas" class="num" aria-label="均線顯示"></div><div id="cwrap"><canvas id="c"></canvas></div>
+<p class="mute touch">雙指縮放，單指左右拖曳看過去，點一下看當天數值，按住可滑動查看，連點兩下還原。</p><p class="mute">▲ 買進訊號　▼ 賣出訊號　黃色區塊：鴨嘴型態（從回檔到張開）。點均線可隱藏。股票歷史價已還原除權息；台指期為各日近月合約接續，換月時會有價差跳空。</p></section>
+<section><h2>照這套訊號操作，過去結果如何</h2><div id="bt"></div></section>
+</div><div>
+<section><p id="verdict"></p><p id="vsub" class="mute"></p><ul id="rules" class="num"></ul><p id="extra" class="mute num"></p></section>
+<section><h2>鴨嘴型態（老鴨頭）</h2><div id="duck" class="num"></div></section>
+<section><h2>提醒紀錄</h2><button class="b" id="perm" style="margin:0 6px 6px 0">開啟桌面通知與聲音</button><button class="b" id="test" style="margin:0 0 6px">測試</button><ul id="log"></ul></section>
+<section><h2>到價提醒：<span id="pname"></span></h2><form id="pf"><div class="two"><div><label for="ab">漲到</label><input id="ab" inputmode="decimal" class="num"></div><div><label for="be">跌到（停損）</label><input id="be" inputmode="decimal" class="num"></div></div><button class="b">儲存</button><span id="pmsg" class="mute" role="status"></span></form></section>
+<section id="phone"><h2>在手機上看</h2><div id="ph"></div></section>
+<section><h2>推播到手機（選用）</h2><form id="nf"><label for="nt">ntfy 主題代號</label><input id="nt" autocomplete="off"><button class="b" type="button" id="gen">產生代號</button><button class="b">儲存</button><p id="nmsg" class="mute" role="status">手機安裝 ntfy App，訂閱同一個代號即可收到。知道代號的人都看得到提醒，請用隨機產生的。</p></form></section>
+</div></div>
+<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo Finance、FinMind。下單前請以券商報價為準。<br>版本 6（線圖可雙指縮放）</p>
+</main><script src="/qrcode.js"></script><script>
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MINBARS=15,MA=[5,10,20,60],show={5:true,10:true,20:true,60:true};let S=null,B=null,cur='0050',days=120,off=0,hover=null,lastId=null,ctxA=null,barsAt=0;
+const f=(v,dp)=>v==null?'–':v.toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp});
+const pc=v=>(v>0?'+':'')+(v*100).toFixed(1)+'%',cl=v=>v>0?'up':v<0?'down':'';
+const it=()=>S.items.find(x=>x.sym===cur);
+function stateText(x){if(x.state==null)return'計算中';const d=x.signal?'　'+x.signal.date.slice(5)+' 起':'';
+ if(x.state===1)return`<b class="up">偏多</b>${d}`;if(x.state===-1)return`<b class="down">偏空</b>${d}`;return'尚無訊號'}
+function tabs(){for(const x of S.items){let b=$('t'+x.sym);if(!b){b=document.createElement('button');b.id='t'+x.sym;b.className='q num';b.onclick=()=>{cur=x.sym;B=null;hover=null;off=0;fillForm();render();draw();loadBars()};$('tabs').append(b)}
+ const q=x.quote;b.setAttribute('aria-pressed',x.sym===cur);b.classList.toggle('stale',!!q&&x.age>(q.opened?45:400));
+ if(!q){b.innerHTML=`<div class="top"><span>${x.name}</span></div><div class="p">–</div><div class="s">等待報價</div>`;continue}
+ const ch=q.prev?q.price-q.prev:0;
+ b.innerHTML=`<div class="top"><span>${x.name} ${x.sym==='TX'||x.fx?'':x.sym}</span><span>${q.session} ${q.time.slice(5,16)}</span></div><div class="p ${cl(ch)}">${f(q.price,x.dp)}</div><div class="${cl(ch)}">${ch>0?'▲':ch<0?'▼':''} ${f(Math.abs(ch),x.dp)}（${q.prev?(ch/q.prev*100).toFixed(2):'–'}%）</div><div class="s">${stateText(x)}</div>`}}
+function render(){if(!S)return;tabs();const x=it(),q=x.quote,e=Object.entries(S.errors);
+ $('warn').style.display=e.length?'block':'none';$('warn').textContent=e.length?'部分資料抓取失敗，程式會自動重試。'+e.map(a=>a[0]+'（'+a[1]+'）').join('；'):'';
+ $('title').textContent=x.name+(x.fx?'　買進訊號＝買進美元':'')+(q&&q.note?'　'+q.note:'');$('pname').textContent=x.name;document.title=q?f(q.price,x.dp)+' '+x.name:'看盤';
+ if(x.conds){const n=x.conds.filter(Boolean).length,v=x.values;
+  const pend=x.forming&&x.state!==x.closed;
+  $('verdict').innerHTML=pend?`<span class="${x.state>0?'up':'down'}">盤中出現${x.state>0?'買進':'賣出'}訊號</span>`:x.state===1?'<span class="up">偏多，等待賣出訊號</span>':x.state===-1?'<span class="down">偏空，等待買進訊號</span>':'尚無訊號';
+  $('vsub').textContent=(pend?'尚未收盤，收盤前仍可能消失。':'')+`五項條件符合 ${n} 項。符合 4 項以上發出買進訊號，1 項以下發出賣出訊號，中間維持原判斷。`;
+  const val=[f(v.ma20,x.dp),f(v.ma60,x.dp),v.macd.toFixed(x.fx?3:2),v.k.toFixed(0)+' / '+v.d.toFixed(0),v.rsi.toFixed(0)];
+  $('rules').innerHTML=S.rules.map((r,i)=>`<li><span><b class="${x.conds[i]?'up':'down'}">${x.conds[i]?'✓':'✗'}</b> ${r}</span><span class="mute">${val[i]}</span></li>`).join('');
+  $('extra').textContent=`近 14 日平均每天震幅 ${f(v.atr,x.dp)}。`+(v.rsi>75?'RSI 偏高，短線已漲多。':v.rsi<25?'RSI 偏低，短線已跌深。':'')
+ }else{$('verdict').textContent='計算中';$('vsub').textContent='正在下載歷史資料，台指期約需一分鐘。';$('rules').innerHTML='';$('extra').textContent=''}
+ duckBox();
+ $('log').innerHTML=S.log.slice().reverse().map(l=>`<li><b class="${l.kind==='buy'?'up':l.kind==='sell'?'down':''}" ${l.kind==='duck'?'style="color:var(--duck)"':''}>${esc(l.title)}</b><br><span class="mute">${l.time}　${esc(l.body)}</span></li>`).join('')||'<li class="mute">還沒有提醒</li>'}
+function bt(){const b=B&&B.backtest;if(!b){$('bt').innerHTML='<p class="mute">計算中</p>';return}
+ $('bt').innerHTML=`<table class="num"><tr><th class="mute">${b.from} 至 ${b.to}</th><th>照訊號買賣</th><th>買了不動</th></tr><tr><td>總報酬</td><td class="${cl(b.total)}">${pc(b.total)}</td><td class="${cl(b.hold)}">${pc(b.hold)}</td></tr><tr><td>途中最大跌幅</td><td>${(-b.mdd*100).toFixed(1)}%</td><td>${(-b.hold_mdd*100).toFixed(1)}%</td></tr><tr><td>完成交易</td><td>${b.trades} 次，賺 ${b.wins} 次</td><td>–</td></tr></table><p class="mute">假設訊號隔天開盤成交、只做多不放空，每次來回成本 ${(B.cost*100).toFixed(3)}%。${cur==='TX'?'以契約全額計算，未計槓桿；換月價差會影響結果。':it().fx?'買進指持有美元；成本以銀行買賣價差約 0.3% 估算，未計利息。':''}過去結果不代表未來。</p>`}
+const UNIT={'0050':'張','2330':'張',NVDA:'萬股',TX:'口'},vol=v=>f(cur==='NVDA'?v/1e4:v,0)+' '+UNIT[cur];
+function draw(){const c=$('c'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);g.clearRect(0,0,w,h);
+ $('legend').innerHTML='';if(!B||!B.bars)return;const cs=getComputedStyle(document.documentElement),C=k=>cs.getPropertyValue('--'+k).trim(),x=it();
+ const N=B.bars.length,cnt=Math.min(N,Math.max(MINBARS,Math.round(days))),n=N-Math.min(Math.round(off),N-cnt),s=n-cnt,v=B.bars.slice(s,n),R=62,W=w-R,bot=24,gap=24,sub=Math.round((h-bot-gap*3-12)*.17),T=12,H=h-bot-12-(sub+gap)*(x.fx?2:3);
+ const st=W/v.length,X=i=>(i+.5)*st,bw=Math.max(1,Math.min(st*.66,14));g.font='12px "Microsoft JhengHei UI","PingFang TC","Noto Sans TC",sans-serif';g.textBaseline='middle';
+ const i=hover==null?v.length-1:Math.max(0,Math.min(v.length-1,Math.floor(hover/st))),b=v[i],si=s+i;
+ const line=(a,col,Y,lw=1.5)=>{g.strokeStyle=C(col);g.lineWidth=lw;g.beginPath();let on=0;v.forEach((_,q)=>{const y=a[s+q];if(y==null)return;on++?g.lineTo(X(q),Y(y)):g.moveTo(X(q),Y(y))});g.stroke();g.lineWidth=1};
+ const rule=(y,t)=>{g.strokeStyle=C('line');g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();if(t!=null){g.fillStyle=C('mute');g.fillText(t,W+6,y)}};
+ const on=MA.filter(m=>show[m]);let lo=1/0,hi=-1/0;v.forEach((q,k)=>{lo=Math.min(lo,q[3]);hi=Math.max(hi,q[2]);for(const m of on){const y=B['ma'+m][s+k];if(y!=null){lo=Math.min(lo,y);hi=Math.max(hi,y)}}});const pad=(hi-lo)*.08;lo-=pad;hi+=pad;
+ const Y=p=>T+(hi-p)/(hi-lo)*H,raw=(hi-lo)/5,m=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(k=>k*m).find(k=>k>=raw);
+ for(let p=Math.ceil(lo/step)*step;p<hi;p+=step)rule(Y(p),f(p,step<.1?2:step<1?1:0));
+ for(const e of B.duck){if(e.i<s||e.from>=n)continue;const a=X(Math.max(0,e.from-s))-st/2;g.globalAlpha=.16;g.fillStyle=C('duck');g.fillRect(a,T,X(Math.min(e.i,n-1)-s)+st/2-a,H);g.globalAlpha=1}
+ v.forEach((q,k)=>{g.fillStyle=C(q[4]>=q[1]?'up':'down');g.fillRect(X(k)-.5,Y(q[2]),1,Math.max(1,Y(q[3])-Y(q[2])));const a=Y(Math.max(q[1],q[4]));g.fillRect(X(k)-bw/2,a,bw,Math.max(1,Y(Math.min(q[1],q[4]))-a))});
+ for(const k of on)line(B['ma'+k],'m'+k,Y);
+ for(const q of B.signals){const k=q.i-s;if(k<0||q.i>=n)continue;const u=q.side>0,z=v[k],y=u?Math.min(Y(z[3])+7,T+H-11):Math.max(Y(z[2])-7,13),d=u?11:-11;g.fillStyle=C('ink');g.strokeStyle=C('panel');g.lineWidth=2;g.beginPath();g.moveTo(X(k),y);g.lineTo(X(k)-6,y+d);g.lineTo(X(k)+6,y+d);g.closePath();g.stroke();g.fill();g.lineWidth=1}
+ g.textAlign='center';let tx=-99;for(const e of B.duck){if(e.i<s||e.i>=n)continue;const z=Math.max(18,Math.min(W-18,X(e.i-s)));if(z-tx<34)continue;tx=z;g.fillStyle=C('duck');g.fillRect(z-17,T,34,18);g.fillStyle=C('panel');g.fillText('鴨嘴',z,T+9.5)}g.textAlign='left';
+ // 成交量
+ let top=T+H+gap;const head=(t,parts)=>{let q=0;g.fillStyle=C('ink');g.fillText(t,0,top-11);q=g.measureText(t).width+12;for(const [txt,col] of parts){g.fillStyle=C(col);g.fillText(txt,q,top-11);q+=g.measureText(txt).width+12}};
+ if(!x.fx){const vm=Math.max(...v.map(q=>q[5]),1);head('成交量',[[vol(b[5]),'mute'],['5 日均量 '+(B.vma5[si]==null?'–':vol(B.vma5[si])),'m5']]);rule(top+sub);
+ v.forEach((q,k)=>{const y=q[5]/vm*sub;g.fillStyle=C(q[4]>=q[1]?'up':'down');g.fillRect(X(k)-bw/2,top+sub-y,bw,y)});line(B.vma5,'m5',q=>top+sub-Math.min(1,q/vm)*sub);top+=sub+gap}
+ // MACD
+ let mx=1e-9,mn=0;for(let k=s;k<n;k++){mx=Math.max(mx,B.dif[k],B.dea[k],B.hist[k]);mn=Math.min(mn,B.dif[k],B.dea[k],B.hist[k])}const My=q=>top+(mx-q)/(mx-mn)*sub,t2=q=>q.toFixed(x.fx?3:2);
+ head('MACD',[['DIF '+t2(B.dif[si]),'m20'],['MACD '+t2(B.dea[si]),'m60'],['柱 '+t2(B.hist[si]),B.hist[si]>0?'up':'down']]);rule(My(0),'0');
+ for(let k=0;k<v.length;k++){const q=B.hist[s+k],y=My(q);g.fillStyle=C(q>0?'up':'down');g.fillRect(X(k)-bw/2,Math.min(y,My(0)),bw,Math.abs(y-My(0)))}line(B.dif,'m20',My);line(B.dea,'m60',My);
+ // KD
+ top+=sub+gap;const Ky=q=>top+(100-q)/100*sub;head('KD',[['K '+B.k[si].toFixed(0),'m20'],['D '+B.d[si].toFixed(0),'m60']]);rule(Ky(80),'80');rule(Ky(20),'20');line(B.k,'m20',Ky);line(B.d,'m60',Ky);
+ let lx=-99;g.fillStyle=C('mute');v.forEach((q,k)=>{const mo=q[0].slice(0,7);if(k&&mo!==v[k-1][0].slice(0,7)&&X(k)-lx>58&&X(k)<W-40){lx=X(k);g.fillText(mo.replace('-','/'),X(k),h-9)}});
+ if(hover!=null){g.strokeStyle=C('mute');g.setLineDash([3,3]);g.beginPath();g.moveTo(X(i),T);g.lineTo(X(i),h-bot);g.stroke();g.setLineDash([])}
+ $('legend').innerHTML=`<span>${b[0]}</span><span>開 ${f(b[1],x.dp)}</span><span>高 ${f(b[2],x.dp)}</span><span>低 ${f(b[3],x.dp)}</span><span>收 ${f(b[4],x.dp)}</span>`;
+ for(const k of MA)$('ma'+k).textContent=`${k} 日 ${f(B['ma'+k][si],x.dp)}`}
+function duckBox(){const x=it(),d=x.duck;if(!d){$('duck').innerHTML='<p class="mute">計算中</p>';return}const l=x.duck_last;
+ const t={open:'鴨嘴張開',nose:'回檔中，等 5 日線重新站上 10 日線',cross:'5 日線已站上 10 日線，等均線都轉為向上',neck:'鴨頸成形，等待第一次回檔',none:'目前沒有'}[d.stage];
+ $('duck').innerHTML=`<p><b style="${d.stage==='open'?'color:var(--duck)':''}">${t}</b></p>`+(l?`<p class="mute">最近一次：${l.date}，${f(l.price,x.dp)}${x.fx?'':'，回檔時'+(l.dry?'量縮':'沒有量縮')}</p>`:'')+(d.count?`<p class="mute">過去出現 ${d.count} 次，20 個交易日後上漲 ${d.up} 次，平均 ${pc(d.avg)}。同期間任選一天買進，平均 ${pc(d.base)}。${d.count<10?'次數太少，僅供參考。':''}</p>`:'<p class="mute">近三年沒有可統計的紀錄。</p>')}
+function fillForm(){if(!S)return;const x=it();$('ab').value=x.above??'';$('be').value=x.below??'';$('pmsg').textContent=''}
+async function loadBars(){const s=cur;try{const j=await(await fetch('/api/bars/'+s)).json();if(s!==cur)return;B=j.bars?j:null;barsAt=Date.now();bt();draw()}catch{}}
+function beep(){if(!ctxA)return;[0,.22,.44].forEach((t,i)=>{const o=ctxA.createOscillator(),g=ctxA.createGain();o.frequency.value=[660,880,1100][i];g.gain.setValueAtTime(.25,ctxA.currentTime+t);g.gain.exponentialRampToValueAtTime(.001,ctxA.currentTime+t+.2);o.connect(g).connect(ctxA.destination);o.start(ctxA.currentTime+t);o.stop(ctxA.currentTime+t+.2)})}
+async function tick(){try{const r=await fetch('/api/state');if(r.status===401)return location.reload();S=await r.json()}catch{$('warn').style.display='block';$('warn').textContent='看盤程式已停止，報價不會更新。電腦版請重新執行 start.bat；雲端版請稍等一分鐘再重新整理。';document.querySelectorAll('.q').forEach(b=>b.classList.add('stale'));return}
+ const mx=S.log.length?S.log[S.log.length-1].id:0;if(lastId===null){fillForm();$('nt').value=S.ntfy}
+ else{const nw=S.log.filter(l=>l.id>lastId);if(nw.length){beep();if('Notification'in window&&Notification.permission==='granted')nw.forEach(l=>new Notification(l.title,{body:l.body}))}}
+ lastId=mx;render();if(!B||Date.now()-barsAt>10000)loadBars()}
+async function post(o){const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}),j=await r.json();if(!r.ok)throw Error(j.error);return j}
+$('pf').onsubmit=async e=>{e.preventDefault();const n=i=>$(i).value.replace(/,/g,'').trim(),a=n('ab'),b=n('be');if([a,b].some(v=>v&&!(+v>0))){$('pmsg').textContent='請輸入數字';return}
+ const q=it().quote;if(q&&((a&&+a<=q.price)||(b&&+b>=q.price))){$('pmsg').textContent='「漲到」要高於現價，「跌到」要低於現價';return}
+ try{S=await post({sym:cur,above:a,below:b});fillForm();$('pmsg').textContent='已儲存，觸發一次後自動取消'}catch(x){$('pmsg').textContent='儲存失敗：'+x.message}};
+$('nf').onsubmit=async e=>{e.preventDefault();try{await post({ntfy:$('nt').value});$('nmsg').textContent=$('nt').value?'已儲存。按「測試」確認手機收得到。':'已關閉手機推播'}catch(x){$('nmsg').textContent='儲存失敗：'+x.message}};
+$('gen').onclick=()=>{$('nt').value='stock-'+[...crypto.getRandomValues(new Uint8Array(9))].map(b=>b.toString(36).padStart(2,'0')).join('')};
+$('perm').onclick=async()=>{ctxA=ctxA||new AudioContext();await ctxA.resume();let p='unsupported';if('Notification'in window)p=await Notification.requestPermission();$('perm').textContent=p==='granted'?'通知與聲音已開啟':'聲音已開啟，桌面通知被瀏覽器封鎖';beep()};
+async function phone(){let j;try{j=await(await fetch('/api/phone')).json()}catch{return}
+ if(!j.local){$('phone').style.display='none';return}
+ if(!j.on){$('ph').innerHTML='<p class="mute">關掉黑色視窗，改用 start-phone.bat 啟動，這裡就會出現 QR code。</p>';return}
+ $('ph').innerHTML=j.links.map((l,i)=>{const q=qrcode(0,'M');q.addData(l.url);q.make();return`<p><b>${l.kind==='home'?'在家（同一個 Wi-Fi）':'在外面（Tailscale）'}</b></p>${q.createSvgTag({cellSize:4,margin:12,scalable:true})}<code>${esc(l.url)}</code><br><button class="b" data-u="${i}">複製連結</button>`}).join('')+'<p class="mute">用 iPhone 相機掃描。連結含有金鑰，拿到的人就能打開，請不要轉傳。</p>'||'';
+ $('ph').querySelectorAll('[data-u]').forEach(b=>b.onclick=async()=>{await navigator.clipboard.writeText(j.links[b.dataset.u].url);b.textContent='已複製'})}
+phone();
+$('test').onclick=async()=>{await post({test:true});tick()};
+[[60,'3 個月'],[120,'半年'],[250,'1 年'],[9999,'全部']].forEach(([d,t])=>{const b=document.createElement('button');b.className='b';b.textContent=t;b.dataset.d=d;b.onclick=()=>{days=d;off=0;hover=null;marks();draw()};$('rng').append(b)});
+MA.forEach(k=>{const b=document.createElement('button');b.className='b';b.id='ma'+k;b.style.color=`var(--m${k})`;b.style.borderColor=`var(--m${k})`;b.textContent=k+' 日';b.setAttribute('aria-pressed','true');b.onclick=()=>{show[k]=!show[k];b.setAttribute('aria-pressed',show[k]);draw()};$('mas').append(b)});
+
+// ---- 縮放與拖曳 ----
+function marks(){[...$('rng').children].forEach(k=>k.setAttribute('aria-pressed',+k.dataset.d===days))}marks();
+const cv=$('c'),plot=()=>cv.clientWidth-62,total=()=>B&&B.bars?B.bars.length:days,lim=()=>{const N=total();days=Math.min(N,Math.max(MINBARS,days));off=Math.min(N-days,Math.max(0,off))};
+let raf=0;const later=()=>{raf=raf||requestAnimationFrame(()=>{raf=0;draw()})};
+// 以畫面上 x 位置的那一天為中心縮放
+function zoom(count,off0,days0,x0,x1){const w=plot(),day=off0+days0*(1-x0/w);days=count;const N=total();days=Math.min(N,Math.max(MINBARS,days));off=day-days*(1-x1/w);lim();hover=null;marks();later()}
+cv.onpointerdown=cv.onpointermove=e=>{if(e.pointerType==='mouse'){hover=e.offsetX;later()}};cv.onpointerleave=e=>{if(e.pointerType==='mouse'){hover=null;later()}};
+cv.addEventListener('wheel',e=>{if(!e.ctrlKey||!B)return;e.preventDefault();lim();zoom(days*Math.exp(e.deltaY*.01),off,days,e.offsetX,e.offsetX)},{passive:false});
+let G=null,hold=0,lastTap=0;const at=t=>t.clientX-cv.getBoundingClientRect().left;
+function begin(e){clearTimeout(hold);if(!B||!B.bars)return;lim();const t=e.touches;
+ if(t.length===2){e.preventDefault();const a=at(t[0]),b=at(t[1]);G={m:'pinch',d:Math.max(20,Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY)),x:(a+b)/2,days,off}}
+ else if(t.length===1){G={m:'wait',x:at(t[0]),y:t[0].clientY,days,off};hold=setTimeout(()=>{if(G&&G.m==='wait'){G.m='scrub';hover=G.x;later()}},350)}else G=null}
+cv.addEventListener('touchstart',begin,{passive:false});
+cv.addEventListener('touchmove',e=>{if(!G)return;const t=e.touches;
+ if(G.m==='pinch'){if(t.length<2)return;if(e.cancelable)e.preventDefault();const d=Math.max(20,Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY));zoom(G.days*G.d/d,G.off,G.days,G.x,(at(t[0])+at(t[1]))/2);return}
+ const x=at(t[0]),dx=x-G.x,dy=t[0].clientY-G.y;
+ if(G.m==='wait'&&Math.hypot(dx,dy)>8){clearTimeout(hold);G.m=Math.abs(dx)>Math.abs(dy)?'pan':'scroll'}
+ if(G.m==='pan'){if(e.cancelable)e.preventDefault();off=G.off+dx/plot()*G.days;lim();hover=null;later()}
+ else if(G.m==='scrub'){if(e.cancelable)e.preventDefault();hover=x;later()}},{passive:false});
+cv.addEventListener('touchend',e=>{clearTimeout(hold);const m=G&&G.m,x=G&&G.x;
+ if(e.touches.length){begin(e);if(G)G.m=G.m==='wait'?(clearTimeout(hold),'pan'):G.m;return}
+ if(m==='wait'){if(e.cancelable)e.preventDefault();const now=Date.now();if(now-lastTap<300){days=120;off=0;hover=null;marks();lastTap=0}else{hover=x;lastTap=now}later()}G=null});
+cv.addEventListener('touchcancel',()=>{clearTimeout(hold);G=null});
+addEventListener('resize',draw);
+// 用 Worker 計時，分頁在背景時也不會被瀏覽器放慢
+new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),'+(['127.0.0.1','localhost'].includes(location.hostname)?1000:3000)+')']))).onmessage=tick;tick();
+</script></body></html>
