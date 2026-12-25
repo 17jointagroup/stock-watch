@@ -229,6 +229,52 @@ def poll_yahoo(sym):
         meta.get("regularMarketDayLow") or b[3], d, stamp, label, opened, d == today and ts < reg["end"], note)
 
 
+def poll_tw_cloud(sym):
+    """雲端版：證交所不接受雲端主機連線，改用 Yahoo 的台股報價。"""
+    r = http_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOLS[sym]['yahoo']}?interval=1d&range=5d")
+    r = r["chart"]["result"][0]
+    m, q = r["meta"], r["indicators"]["quote"][0]
+    date = lambda t: datetime.fromtimestamp(t, TPE).strftime("%Y-%m-%d")
+    price, t = m["regularMarketPrice"], m["regularMarketTime"]
+    day, ts, reg = date(t), time.time(), m["currentTradingPeriod"]["regular"]
+    prev = price / (1 + (m.get("regularMarketChangePercent") or 0) / 100)
+    h, l = m.get("regularMarketDayHigh") or price, m.get("regularMarketDayLow") or price
+    o = next((x for x, k in zip(q["open"], r["timestamp"]) if x and date(k) == day), None)
+    with lock:                                       # 當天收盤價偶爾是空的，用最新成交價補上
+        live[sym][day] = [day, o or min(max(prev, l), h), max(h, price), min(l, price), price,
+                          (m.get("regularMarketVolume") or 0) / 1000]
+    opened = reg["start"] <= ts < reg["end"] + 1500 and ts - t < 2400
+    put(sym, price, prev, o, h, l, day, datetime.fromtimestamp(t, TPE).strftime("%Y-%m-%d %H:%M:%S"),
+        "盤中" if opened else "收盤", opened, day == date(ts) and ts < reg["end"] + 1500, "報價可能延遲")
+
+
+def poll_tx_cloud():
+    """雲端版：期交所不接受雲端主機連線，改用 FinMind 的每日行情，只有收盤資料。"""
+    start = (now() - timedelta(days=20)).strftime("%Y-%m-%d")
+    rows = [r for r in http_json("https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesDaily"
+                                 f"&data_id=TX&start_date={start}", timeout=60)["data"]
+            if "/" not in r["contract_date"] and r["close"] and r["min"]]
+    days = [r for r in rows if r["trading_session"] == "position"]
+    if not days:
+        raise ValueError("沒有台指期資料")
+    last = max(r["date"] for r in days)
+    d = max((r for r in days if r["date"] == last), key=lambda r: r["volume"])
+    after = [r for r in rows if r["trading_session"] == "after_market" and r["date"] > last]
+    before = [r["volume"] for r in rows if r["trading_session"] == "after_market"
+              and (r["date"], r["contract_date"]) == (last, d["contract_date"])]
+    bars = {last: [last, d["open"], d["max"], d["min"], d["close"], d["volume"] + sum(before)]}
+    r = d
+    if after:                                        # 夜盤的日期是下一個交易日
+        r = max(after, key=lambda x: x["volume"])
+        key = last + " 夜"
+        bars[key] = [key, r["open"], r["max"], r["min"], r["close"], r["volume"]]
+    with lock:
+        live["TX"] = {k: v for k, v in live["TX"].items() if not k.endswith("夜")}
+        live["TX"].update(bars)
+    put("TX", r["close"], r["close"] - r["spread"], r["open"], r["max"], r["min"], last,
+        last + (" 夜盤" if after else " 13:45"), "收盤", False, bool(after), "只有收盤資料，沒有即時報價")
+
+
 def put(sym, price, prev, o, h, l, day, stamp, session, opened, forming, note=None):
     if not price:
         return
@@ -370,7 +416,7 @@ def state_json():
             item = {"sym": s, "name": cfg["name"], "dp": cfg["dp"], "fx": bool(cfg.get("fx")), "quote": q,
                     "above": settings["above"].get(s), "below": settings["below"].get(s)}
             if q:
-                item["age"] = time.time() - q["fetched"]
+                item["age"] = 0 if PUBLIC and s == "TX" else time.time() - q["fetched"]
             if r:
                 a = r["a"]
                 item.update(state=a["states"][-1], score=a["scores"][-1], conds=a["conds"][-1], values=a["values"],
@@ -595,7 +641,11 @@ def main():
         save()
     for s in SYMBOLS:
         threading.Thread(target=history_loop, args=(s,), daemon=True).start()
-    for a in (("證交所", poll_twse, ("0050", "2330")), ("期交所", poll_tx, ("TX",), 60, 3),
+    taiwan = (("元大台灣50報價", lambda: poll_tw_cloud("0050"), ("0050",), 60, 10),
+              ("台積電報價", lambda: poll_tw_cloud("2330"), ("2330",), 60, 10),
+              ("台指期資料", poll_tx_cloud, ("TX",), 900)) if PUBLIC else (
+              ("證交所", poll_twse, ("0050", "2330")), ("期交所", poll_tx, ("TX",), 60, 3))
+    for a in (*taiwan,
               ("輝達報價", lambda: poll_yahoo("NVDA"), ("NVDA",), 60, 5),
               ("美元／台幣報價", lambda: poll_yahoo("USDTWD"), ("USDTWD",), 60, 10),
               ("美元／日圓報價", lambda: poll_yahoo("USDJPY"), ("USDJPY",), 60, 10)):
