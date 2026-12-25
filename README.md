@@ -25,9 +25,9 @@
 
 用 `render.yaml` 部署到 Render，部署時自訂 `ACCESS_CODE`（至少 8 個字元，登入用），可另設 `NTFY_TOPIC` 接收推播。
 
-雲端主機連不到證交所和期交所，所以雲端版的 0050、台積電改用 Yahoo（可能延遲），台指期改用 FinMind（只有收盤資料）。需要即時台指期請用電腦版。
+雲端主機連不到證交所和期交所，所以雲端版的 0050、台積電改用 Yahoo（可能延遲），台指期改讀 Yahoo 奇摩公開頁面（約 30 秒更新，含夜盤），線圖的歷史資料來自 FinMind。日盤進行中，當天 K 棒的高低點會包含前一晚夜盤，收盤後由正式資料取代。
 
-台指期若常顯示額度用完，可到 FinMind 免費註冊取得 token，在 Render 的 Environment 新增 `FINMIND_TOKEN`。token 等同密碼，不要寫進程式碼。
+台指期線圖若常顯示額度用完，可到 FinMind 免費註冊取得 token，在 Render 的 Environment 新增 `FINMIND_TOKEN`。token 等同密碼，不要寫進程式碼。
 
 報價版權屬於各交易所，只供自己看，請不要公開網址和通行碼。
 

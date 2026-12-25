@@ -1,5 +1,5 @@
 """自選看盤：0050、台積電、台指期、美股、美元匯率。執行 python app.py 後會自動開啟瀏覽器。"""
-import hashlib, hmac, json, math, os, secrets, socket, ssl, sys, threading, time
+import gzip, hashlib, hmac, json, math, os, re, secrets, socket, ssl, sys, threading, time
 import urllib.error, urllib.parse, urllib.request, webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -50,6 +50,13 @@ def http_json(url, body=None, timeout=20, headers=None):
     head = dict(UA, **({"Content-Type": "application/json"} if data else {}), **(headers or {}))
     with urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=timeout, context=CTX) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def http_text(url, timeout=20):
+    req = urllib.request.Request(url, headers=dict(UA, **{"Accept-Encoding": "gzip"}))
+    with urllib.request.urlopen(req, timeout=timeout, context=CTX) as r:
+        raw = r.read()
+        return (gzip.decompress(raw) if r.headers.get("Content-Encoding") == "gzip" else raw).decode("utf-8")
 
 
 class Paused(Exception):
@@ -309,6 +316,50 @@ def poll_tx_cloud():
         last + (" 夜盤" if after else " 13:45"), "收盤", False, bool(after), "只有收盤資料，沒有即時報價")
 
 
+def parse_yahoo_tx(html):
+    """從 Yahoo 奇摩台指期近一的公開頁面取出報價。"""
+    i = html.find('"symbolName":"台指期近一"')
+    if i < 0:
+        raise ValueError("Yahoo 奇摩頁面格式改變")
+    before, after = html[max(0, i - 3000):i], html[i:i + 600]
+
+    def raw(key):
+        m = re.findall(rf'"{key}":\{{"raw":"(-?[\d.]+)"', before)
+        return num(m[-1]) if m else None
+    v = {k: raw(n) for k, n in (("price", "price"), ("open", "regularMarketOpen"), ("high", "regularMarketDayHigh"),
+                                ("low", "regularMarketDayLow"), ("prev", "regularMarketPreviousClose"))}
+    t = re.findall(r'"regularMarketTime":"([\d-]+T[\d:]+)(?:\.\d+)?Z"', before)
+    vol = re.search(r'"volume":"(\d+)"', after)
+    if not v["price"] or not t:
+        raise ValueError("Yahoo 奇摩沒有台指期報價")
+    v["time"] = datetime.strptime(t[-1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(TPE)
+    v["volume"] = num(vol.group(1)) if vol else 0
+    return v
+
+
+def poll_tx_yahoo():
+    """雲端版台指期：Yahoo 奇摩公開頁面（日盤、夜盤）；讀不到時退回 FinMind 收盤資料。"""
+    try:
+        v = parse_yahoo_tx(http_text("https://tw.stock.yahoo.com/future/WTX&"))
+    except Exception as e:
+        print(f"[資料] Yahoo 奇摩台指期讀取失敗，改用收盤資料：{type(e).__name__}: {e}")
+        return poll_tx_cloud()
+    t, p = v["time"], v["price"]
+    o, h, l = v["open"] or p, max(v["high"] or p, p), min(v["low"] or p, p)
+    is_night = t.hour >= 15 or t.hour < 8
+    day = (t - timedelta(days=1) if t.hour < 8 else t).strftime("%Y-%m-%d")
+    key = day + (" 夜" if is_night else "")
+    n = now()
+    with lock:                                       # 已有正式日線的日子以歷史資料為準
+        live["TX"] = {k: b for k, b in live["TX"].items() if not k.endswith("夜") and k not in history["TX"]}
+        if key not in history["TX"]:
+            live["TX"][key] = [key, o, h, l, p, v["volume"] or 0]
+    opened = (n - t) < timedelta(minutes=10)
+    put("TX", p, v["prev"], o, h, l, day, t.strftime("%Y-%m-%d %H:%M:%S"),
+        ("夜盤" if is_night else "日盤") + ("" if opened else "已收"), opened,
+        is_night or (t.date() == n.date() and n.strftime("%H%M") < "1350"), "報價來源 Yahoo 奇摩")
+
+
 def put(sym, price, prev, o, h, l, day, stamp, session, opened, forming, note=None):
     if not price:
         return
@@ -462,7 +513,7 @@ def state_json():
             item = {"sym": s, "name": cfg["name"], "dp": cfg["dp"], "fx": bool(cfg.get("fx")), "quote": q,
                     "above": settings["above"].get(s), "below": settings["below"].get(s)}
             if q:
-                item["age"] = 0 if PUBLIC and s == "TX" else time.time() - q["fetched"]
+                item["age"] = time.time() - q["fetched"]
             if r:
                 a = r["a"]
                 item.update(state=a["states"][-1], score=a["scores"][-1], conds=a["conds"][-1], values=a["values"],
@@ -689,7 +740,7 @@ def main():
         start_later(i * 0.7, history_loop, s)
     taiwan = (("元大台灣50報價", lambda: poll_tw_cloud("0050"), ("0050",), 60, 10),
               ("台積電報價", lambda: poll_tw_cloud("2330"), ("2330",), 60, 10),
-              ("台指期資料", poll_tx_cloud, ("TX",), 1800)) if PUBLIC else (
+              ("台指期報價", poll_tx_yahoo, ("TX",), 300, 30)) if PUBLIC else (
               ("證交所", poll_twse, ("0050", "2330")), ("期交所", poll_tx, ("TX",), 60, 3))
     for a in taiwan:
         threading.Thread(target=loop, args=a, daemon=True).start()
