@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine
+import stream
 
 PORT = int(os.environ.get("PORT", 8765))
 PUBLIC = "--public" in sys.argv       # 雲端模式：固定網址，用通行碼登入
@@ -252,6 +253,77 @@ def poll_tx():
         r["DispCName"] + ("（夜盤）" if is_night else ""))
 
 
+ticked = {}                                          # {標的: 最後一次收到推送的時間}
+spans = {}                                           # {標的: (當天交易開始, 結束)}，推送只收這段時間的價格
+checked = {}                                         # {標的: 最後一次重算指標的時間}
+
+
+def streaming(sym):
+    return time.time() - ticked.get(sym, 0) < 20
+
+
+def on_tick(m):
+    """收到一則推送：更新價格與當天 K 棒；指標每 10 秒重算一次就好。"""
+    sym = next((s for s, c in SYMBOLS.items() if c["yahoo"] == m.get(1)), None)
+    price, ms = num(m.get(2)), m.get(3)
+    if not sym or not price or not ms or m.get(7, 0) != 1:       # 盤前盤後的價格不混進正常交易
+        return
+    t = datetime.fromtimestamp(ms / 1000, TPE).strftime("%Y-%m-%d %H:%M:%S")
+    price = round(price, 4)
+    start, end = spans.get(sym, (0, 0))
+    if not start <= ms / 1000 <= end:                # 換日時先等一般查詢建立新的 K 棒
+        return
+    with lock:
+        q = quotes.get(sym)
+        bar = live[sym].get(q["day"]) if q else None
+        if not bar or not q["forming"] or t < q["time"]:         # 新的交易日要先由一般查詢建立
+            return
+        ticked[sym] = time.time()
+        q.update(price=price, time=t, opened=True, fetched=time.time(),
+                 session="交易中" if SYMBOLS[sym].get("fx") else "盤中")
+        hi, lo = num(m.get(10)) or price, num(m.get(11)) or price
+        bar[4], bar[2], bar[3] = price, max(bar[2], hi, price), min(bar[3], lo, price)
+        q["high"], q["low"] = bar[2], bar[3]
+        if m.get(9, 0) > 0:
+            bar[5] = m[9] / (1000 if m[1].endswith(".TW") else 1)
+        check_price(sym)
+        if time.time() - checked.get(sym, 0) > 10:
+            checked[sym] = time.time()
+            evaluate(sym)
+
+
+def stream_loop():
+    """維持推送連線。斷線或無法使用時，一般查詢會自動恢復原本的頻率。"""
+    names = [c["yahoo"] for s, c in SYMBOLS.items() if c["yahoo"] and (PUBLIC or not c["yahoo"].endswith(".TW"))]
+    wait = 5
+    while True:
+        ws = None
+        try:
+            ws = stream.Stream(CTX, names)
+            sent, quiet = time.time(), 0
+            while True:
+                try:
+                    m = ws.read()
+                    quiet = 0
+                    if m:
+                        wait = 5
+                        on_tick(m)
+                except TimeoutError:                 # 休市時沒有報價是正常的，久一點再重連
+                    quiet += 1
+                    if quiet > 20:
+                        raise OSError("推送長時間沒有資料")
+                if time.time() - sent > 30:
+                    ws.subscribe()
+                    sent = time.time()
+        except Exception as e:
+            print(f"[推送] {type(e).__name__}: {e}，{wait} 秒後重連")
+        finally:
+            if ws:
+                ws.close()
+        time.sleep(wait)
+        wait = min(wait * 2, 300)
+
+
 def poll_yahoo(sym):
     fx = SYMBOLS[sym].get("fx")
     meta, bars = yahoo(SYMBOLS[sym]["yahoo"], "5d")
@@ -261,6 +333,7 @@ def poll_yahoo(sym):
     today = datetime.fromtimestamp(reg["start"] + off, timezone.utc).strftime("%Y-%m-%d")
     opened = ts - meta["regularMarketTime"] < 900 if fx else reg["start"] <= ts < reg["end"]
     d = days[-1]
+    spans[sym] = (reg["start"], reg["end"])
     price = meta["regularMarketPrice"]
     with lock:
         live[sym].update(bars)
@@ -287,6 +360,7 @@ def poll_tw_cloud(sym):
     date = lambda t: datetime.fromtimestamp(t, TPE).strftime("%Y-%m-%d")
     price, t = m["regularMarketPrice"], m["regularMarketTime"]
     day, ts, reg = date(t), time.time(), m["currentTradingPeriod"]["regular"]
+    spans[sym] = (reg["start"], reg["end"])
     prev = price / (1 + (m.get("regularMarketChangePercent") or 0) / 100)
     h, l = m.get("regularMarketDayHigh") or price, m.get("regularMarketDayLow") or price
     o = next((x for x, k in zip(q["open"], r["timestamp"]) if x and date(k) == day), None)
@@ -372,6 +446,13 @@ def put(sym, price, prev, o, h, l, day, stamp, session, opened, forming, note=No
     if not price:
         return
     with lock:
+        old = quotes.get(sym)
+        if old and streaming(sym) and old["day"] == day and old["time"] > stamp:   # 推送比查詢新，保留推送的價格
+            price, stamp, opened, session = old["price"], old["time"], True, old["session"]
+            bar = live[sym].get(day)
+            if bar:
+                bar[4], bar[2], bar[3] = price, max(bar[2], price), min(bar[3], price)
+        checked[sym] = time.time()
         quotes[sym] = {"price": price, "prev": prev, "open": o, "high": h, "low": l, "day": day,
                        "time": stamp, "session": session, "opened": opened, "forming": forming, "note": note,
                        "fetched": time.time()}
@@ -385,7 +466,7 @@ def merged(sym):
     return [d[k] for k in sorted(d)]
 
 
-def evaluate(sym):
+def check_price(sym):
     with lock:
         q, name = quotes[sym], SYMBOLS[sym]["name"]
         for kind, hit in (("above", lambda p, x: p >= x), ("below", lambda p, x: p <= x)):
@@ -394,6 +475,12 @@ def evaluate(sym):
                 settings[kind].pop(sym)              # 每個到價提醒只響一次
                 alert(sym, "price", f"{name} {'漲到' if kind == 'above' else '跌到'} {fmt(sym, q['price'])}",
                       f"你設定的{'上限' if kind == 'above' else '下限'}是 {fmt(sym, x)}")
+
+
+def evaluate(sym):
+    check_price(sym)
+    with lock:
+        q, name = quotes[sym], SYMBOLS[sym]["name"]
         if not history[sym]:
             return
         bars = merged(sym)
@@ -479,6 +566,8 @@ calm_until = {}                                      # 出錯後先恢復一般�
 def interval(label, syms, slow, fast):
     if not any(quotes.get(s, {}).get("opened") for s in syms):
         return min(slow, 10) if now().strftime("%H%M") in OPENING else slow
+    if all(streaming(s) for s in syms):              # 推送正常時，查詢只用來核對開高低與成交量
+        return 60
     t = time.time()
     if t >= calm_until.get(label, 0):
         for s in syms:
@@ -577,6 +666,7 @@ def state_json():
                     "above": settings["above"].get(s), "below": settings["below"].get(s)}
             if q:
                 item["age"] = time.time() - q["fetched"]
+                item["stream"] = streaming(s)
             if r:
                 a = r["a"]
                 item.update(state=a["states"][-1], score=a["scores"][-1], conds=a["conds"][-1], values=a["values"],
@@ -720,7 +810,7 @@ class Web(BaseHTTPRequestHandler):
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self.reply(200, f.read(), "text/html")
         if p == "/healthz":
-            return self.reply(200, b"ok", "text/plain")
+            return self.reply(200, f"ok 版本 13 推送中 {sum(map(streaming, SYMBOLS))} 檔".encode(), "text/plain")
         if p == "/qrcode.js":
             with open(os.path.join(HERE, "qrcode.js"), "rb") as f:
                 return self.reply(200, f.read(), "text/javascript")
@@ -823,6 +913,7 @@ def main():
         threading.Thread(target=loop, args=a, daemon=True).start()
     for i, (s, cfg) in enumerate((k, v) for k, v in SYMBOLS.items() if "every" in v):
         start_later(i * 0.7, loop, cfg["name"] + "報價", lambda s=s: poll_yahoo(s), (s,), 60, cfg["every"])
+    threading.Thread(target=stream_loop, daemon=True).start()
     print(f"看盤程式執行中：{url}\n關閉這個視窗就會停止報價與提醒。")
     if PHONE:
         print("手機模式已開啟。用 iPhone 相機掃描電腦畫面右側的 QR code。")

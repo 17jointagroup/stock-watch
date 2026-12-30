@@ -46,7 +46,7 @@ button.b{font:inherit;color:var(--ink);background:none;border:1px solid var(--mu
 <section id="phone"><h2>在手機上看</h2><div id="ph"></div></section>
 <section><h2>推播到手機（選用）</h2><form id="nf"><label for="nt">ntfy 主題代號</label><input id="nt" autocomplete="off"><button class="b" type="button" id="gen">產生代號</button><button class="b">儲存</button><p id="nmsg" class="mute" role="status">手機安裝 ntfy App，訂閱同一個代號即可收到。知道代號的人都看得到提醒，請用隨機產生的。</p></form></section>
 </div></div>
-<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo、FinMind。下單前請以券商報價為準。<br>版本 12（正在看的標的優先更新）</p>
+<p class="mute">訊號由固定的技術指標公式算出，不是投資建議，也無法預測未來。報價來源：臺灣證券交易所、臺灣期貨交易所、Yahoo、FinMind。下單前請以券商報價為準。<br>版本 13（美股、匯率每秒更新）</p>
 </main><script src="/qrcode.js"></script><script>
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const MINBARS=15,MA=[5,10,20,60],show={5:true,10:true,20:true,60:true};let S=null,B=null,cur='0050',days=120,off=0,hover=null,lastId=null,ctxA=null,barsAt=0,barsPrice=null;
@@ -62,7 +62,7 @@ function tabs(){for(const x of S.items){let b=$('t'+x.sym);if(!b){b=document.cre
  b.innerHTML=`<div class="top"><span>${x.name} ${x.sym==='TX'||x.fx?'':x.sym}</span><span>${q.session} ${q.time.slice(5,16)}</span></div><div class="p ${cl(ch)}">${f(q.price,x.dp)}</div><div class="${cl(ch)}">${ch>0?'▲':ch<0?'▼':''} ${f(Math.abs(ch),x.dp)}（${q.prev?(ch/q.prev*100).toFixed(2):'–'}%）</div><div class="s">${stateText(x)}</div>`}}
 function render(){if(!S)return;tabs();const x=it(),q=x.quote,e=Object.entries(S.errors);
  $('warn').style.display=e.length?'block':'none';$('warn').textContent=e.length?'部分資料抓取失敗，程式會自動重試。'+e.map(a=>a[0]+'（'+a[1]+'）').join('；'):'';
- $('title').textContent=x.name+(x.fx?'　買進訊號＝買進美元':'')+(q&&q.note?'　'+q.note:'');$('pname').textContent=x.name;document.title=q?f(q.price,x.dp)+' '+x.name:'看盤';
+ $('title').textContent=x.name+(x.fx?'　買進訊號＝買進美元':'')+(q&&q.note?'　'+q.note:'')+(x.stream?'　即時推送中':'');$('pname').textContent=x.name;document.title=q?f(q.price,x.dp)+' '+x.name:'看盤';
  if(x.conds){const n=x.conds.filter(Boolean).length,v=x.values;
   const pend=x.forming&&x.state!==x.closed;
   $('verdict').innerHTML=pend?`<span class="${x.state>0?'up':'down'}">盤中出現${x.state>0?'買進':'賣出'}訊號</span>`:x.state===1?'<span class="up">偏多，等待賣出訊號</span>':x.state===-1?'<span class="down">偏空，等待買進訊號</span>':'尚無訊號';
@@ -111,7 +111,9 @@ function duckBox(){const x=it(),d=x.duck;if(!d){$('duck').innerHTML='<p class="m
 function fillForm(){if(!S)return;const x=it();$('ab').value=x.above??'';$('be').value=x.below??'';$('pmsg').textContent=''}
 async function loadBars(){const s=cur;try{const j=await(await fetch('/api/bars/'+s)).json();if(s!==cur)return;B=j.bars?j:null;barsAt=Date.now();bt();draw()}catch{}}
 function beep(){if(!ctxA)return;[0,.22,.44].forEach((t,i)=>{const o=ctxA.createOscillator(),g=ctxA.createGain();o.frequency.value=[660,880,1100][i];g.gain.setValueAtTime(.25,ctxA.currentTime+t);g.gain.exponentialRampToValueAtTime(.001,ctxA.currentTime+t+.2);o.connect(g).connect(ctxA.destination);o.start(ctxA.currentTime+t);o.stop(ctxA.currentTime+t+.2)})}
-async function tick(){try{const r=await fetch('/api/state?v='+cur);if(r.status===401)return location.reload();S=await r.json()}catch{$('warn').style.display='block';$('warn').textContent='看盤程式已停止，報價不會更新。電腦版請重新執行 start.bat；雲端版請稍等一分鐘再重新整理。';document.querySelectorAll('.q').forEach(b=>b.classList.add('stale'));return}
+let tickBusy=false;
+async function tick(){if(tickBusy||(document.hidden&&!['127.0.0.1','localhost'].includes(location.hostname)))return;tickBusy=true;try{await tick1()}finally{tickBusy=false}}
+async function tick1(){try{const r=await fetch('/api/state?v='+cur);if(r.status===401)return location.reload();S=await r.json()}catch{$('warn').style.display='block';$('warn').textContent='看盤程式已停止，報價不會更新。電腦版請重新執行 start.bat；雲端版請稍等一分鐘再重新整理。';document.querySelectorAll('.q').forEach(b=>b.classList.add('stale'));return}
  const mx=S.log.length?S.log[S.log.length-1].id:0;if(lastId===null){fillForm();$('nt').value=S.ntfy}
  else{const nw=S.log.filter(l=>l.id>lastId);if(nw.length){beep();if('Notification'in window&&Notification.permission==='granted')nw.forEach(l=>new Notification(l.title,{body:l.body}))}}
  lastId=mx;render();if(S.need_tx)fillTx();const pq=it().quote,age=Date.now()-barsAt;if(!B||age>60000||(age>20000&&pq&&pq.price!==barsPrice)){barsPrice=pq&&pq.price;loadBars()}else if(pq&&pq.opened&&it().forming&&B.bars){const z=B.bars[B.bars.length-1];if(z[4]!==pq.price){z[4]=pq.price;z[2]=Math.max(z[2],pq.price);z[3]=Math.min(z[3],pq.price);draw()}}}
@@ -170,5 +172,5 @@ cv.addEventListener('touchend',e=>{clearTimeout(hold);const m=G&&G.m,x=G&&G.x;
 cv.addEventListener('touchcancel',()=>{clearTimeout(hold);G=null});
 addEventListener('resize',draw);
 // 用 Worker 計時，分頁在背景時也不會被瀏覽器放慢
-new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),'+(['127.0.0.1','localhost'].includes(location.hostname)?1000:2000)+')']))).onmessage=tick;tick();
+new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),1000)']))).onmessage=tick;tick();
 </script></body></html>
