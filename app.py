@@ -1,4 +1,4 @@
-"""自選看盤：0050、台積電、台指期、美股、美元匯率。執行 python app.py 後會自動開啟瀏覽器。"""
+"""自選看盤：0050、台積電、台指期、美股、匯率。執行 python app.py 後會自動開啟瀏覽器。"""
 import gzip, hashlib, hmac, json, math, os, re, secrets, socket, ssl, sys, threading, time
 import urllib.error, urllib.parse, urllib.request, webbrowser
 from datetime import datetime, timedelta, timezone
@@ -29,6 +29,8 @@ SYMBOLS = {
     "META": {"name": "Meta（臉書）", "yahoo": "META", "dp": 2, "cost": 0.002, "every": 20},
     "USDTWD": {"name": "美元／台幣", "yahoo": "TWD=X", "dp": 3, "cost": 0.003, "fx": True, "every": 20},
     "USDJPY": {"name": "美元／日圓", "yahoo": "JPY=X", "dp": 2, "cost": 0.003, "fx": True, "every": 20},
+    # 台幣／日圓的報價來源更新很慢，盤中改用「美元／日圓 ÷ 美元／台幣」換算
+    "TWDJPY": {"name": "台幣／日圓", "yahoo": "TWDJPY=X", "dp": 4, "cost": 0.003, "fx": True, "every": 20, "cross": True},
 }
 
 # 仍完整驗證憑證；只關掉 Python 3.13 新增的額外格式檢查，台灣部分官方網站憑證過不了那一項
@@ -264,7 +266,7 @@ def streaming(sym):
 
 def on_tick(m):
     """收到一則推送：更新價格與當天 K 棒；指標每 10 秒重算一次就好。"""
-    sym = next((s for s, c in SYMBOLS.items() if c["yahoo"] == m.get(1)), None)
+    sym = next((s for s, c in SYMBOLS.items() if c["yahoo"] == m.get(1) and not c.get("cross")), None)
     price, ms = num(m.get(2)), m.get(3)
     if not sym or not price or not ms or m.get(7, 0) != 1:       # 盤前盤後的價格不混進正常交易
         return
@@ -290,11 +292,63 @@ def on_tick(m):
         if time.time() - checked.get(sym, 0) > 10:
             checked[sym] = time.time()
             evaluate(sym)
+        if sym in ("USDJPY", "USDTWD"):
+            cross_tick()
+
+
+def cross_rate():
+    """由兩個美元匯率換算台幣／日圓：(價格, 昨收, 開盤, 時間, 日期)。兩邊不是同一天時不換算。"""
+    j, t = quotes.get("USDJPY"), quotes.get("USDTWD")
+    if not j or not t or j["day"] != t["day"] or not all(x[k] for x in (j, t) for k in ("price", "prev", "open")):
+        return None
+    return (round(j["price"] / t["price"], 5), j["prev"] / t["prev"], j["open"] / t["open"],
+            max(j["time"], t["time"]), j["day"])
+
+
+def cross_note(price):
+    return f"1 日圓＝{1 / price:.4f} 台幣"
+
+
+def cross_tick():
+    c, q = cross_rate(), quotes.get("TWDJPY")
+    bar = live["TWDJPY"].get(q["day"]) if q else None
+    if not c or not bar or c[4] != q["day"] or not q["forming"]:
+        return
+    price = c[0]
+    ticked["TWDJPY"] = time.time()
+    q.update(price=price, time=c[3], opened=True, session="交易中", fetched=time.time(), note=cross_note(price))
+    bar[4], bar[2], bar[3] = price, max(bar[2], price), min(bar[3], price)
+    q["high"], q["low"] = bar[2], bar[3]
+    check_price("TWDJPY")
+    if time.time() - checked.get("TWDJPY", 0) > 10:
+        checked["TWDJPY"] = time.time()
+        evaluate("TWDJPY")
+
+
+def poll_cross():
+    """日線與當天高低取自 Yahoo，價格與昨收用換算值。"""
+    sym = "TWDJPY"
+    meta, bars = yahoo(SYMBOLS[sym]["yahoo"], "5d")
+    with lock:
+        c = cross_rate()
+        if not c:
+            raise OSError("等待美元匯率")
+        price, prev, o, stamp, day = c
+        b = bars.get(day)
+        seen = live[sym].get(day) or [day, o, price, price, price, 0]
+        h = max(o, price, seen[2], b[2] if b else 0)
+        l = min(o, price, seen[3], b[3] if b else price)
+        bars[day] = [day, o, h, l, price, 0]
+        live[sym].update(bars)
+        legs = quotes["USDJPY"], quotes["USDTWD"]
+        opened = any(x["opened"] for x in legs)
+        put(sym, price, prev, o, h, l, day, stamp, "交易中" if opened else "休市", opened,
+            all(x["forming"] for x in legs), cross_note(price))
 
 
 def stream_loop():
     """維持推送連線。斷線或無法使用時，一般查詢會自動恢復原本的頻率。"""
-    names = [c["yahoo"] for s, c in SYMBOLS.items() if c["yahoo"] and (PUBLIC or not c["yahoo"].endswith(".TW"))]
+    names = [c["yahoo"] for s, c in SYMBOLS.items() if c["yahoo"] and not c.get("cross") and (PUBLIC or not c["yahoo"].endswith(".TW"))]
     wait = 5
     while True:
         ws = None
@@ -810,7 +864,7 @@ class Web(BaseHTTPRequestHandler):
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self.reply(200, f.read(), "text/html")
         if p == "/healthz":
-            return self.reply(200, f"ok 版本 13 推送中 {sum(map(streaming, SYMBOLS))} 檔".encode(), "text/plain")
+            return self.reply(200, f"ok 版本 14 推送中 {sum(map(streaming, SYMBOLS))} 檔".encode(), "text/plain")
         if p == "/qrcode.js":
             with open(os.path.join(HERE, "qrcode.js"), "rb") as f:
                 return self.reply(200, f.read(), "text/javascript")
@@ -912,7 +966,7 @@ def main():
     for a in taiwan:
         threading.Thread(target=loop, args=a, daemon=True).start()
     for i, (s, cfg) in enumerate((k, v) for k, v in SYMBOLS.items() if "every" in v):
-        start_later(i * 0.7, loop, cfg["name"] + "報價", lambda s=s: poll_yahoo(s), (s,), 60, cfg["every"])
+        start_later(i * 0.7 + (1.5 if cfg.get("cross") else 0), loop, cfg["name"] + "報價", poll_cross if cfg.get("cross") else lambda s=s: poll_yahoo(s), (s,), 60, cfg["every"])
     threading.Thread(target=stream_loop, daemon=True).start()
     print(f"看盤程式執行中：{url}\n關閉這個視窗就會停止報價與提醒。")
     if PHONE:
