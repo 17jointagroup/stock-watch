@@ -21,6 +21,7 @@ SYMBOLS = {
     "2330": {"name": "台積電", "yahoo": "2330.TW", "dp": 0, "cost": 0.00585},
     "TX": {"name": "台指期近月", "yahoo": None, "dp": 0, "cost": 0.0002},
     "NVDA": {"name": "輝達", "yahoo": "NVDA", "dp": 2, "cost": 0.002, "every": 10},
+    "MU": {"name": "美光", "yahoo": "MU", "dp": 2, "cost": 0.002, "every": 20},
     "SMCI": {"name": "美超微", "yahoo": "SMCI", "dp": 2, "cost": 0.002, "every": 20},
     "TSLA": {"name": "特斯拉", "yahoo": "TSLA", "dp": 2, "cost": 0.002, "every": 20},
     "AMZN": {"name": "亞馬遜", "yahoo": "AMZN", "dp": 2, "cost": 0.002, "every": 20},
@@ -864,7 +865,7 @@ class Web(BaseHTTPRequestHandler):
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self.reply(200, f.read(), "text/html")
         if p == "/healthz":
-            return self.reply(200, f"ok 版本 14 推送中 {sum(map(streaming, SYMBOLS))} 檔".encode(), "text/plain")
+            return self.reply(200, f"ok 版本 15 推送中 {sum(map(streaming, SYMBOLS))} 檔".encode(), "text/plain")
         if p == "/qrcode.js":
             with open(os.path.join(HERE, "qrcode.js"), "rb") as f:
                 return self.reply(200, f.read(), "text/javascript")
